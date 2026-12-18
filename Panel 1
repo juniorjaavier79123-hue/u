@@ -1,0 +1,1101 @@
+-- Script JR // Móvil - Anti-Lag PRO + Hitbox Persistente Visible + Farmeo TP + Barco + MM2
+local Players, RunService, Workspace, UIS, Lighting, VU =
+	game:GetService("Players"), game:GetService("RunService"), game:GetService("Workspace"),
+	game:GetService("UserInputService"), game:GetService("Lighting"), game:GetService("VirtualUser")
+
+local player, camera = Players.LocalPlayer, Workspace.CurrentCamera
+local state = {
+	panelOpen = true, shipPanelOpen = false, mm2PanelOpen = false, tpPanelOpen = false,
+	section = "juegos", searchText = "",
+	boatAutoFarm = false, boatHighFly = false, boatFastMode = true, boatAntiFall = true, boatRushChest = false,
+	mm2KillAll = false, mm2InnocentCombo = false, mm2FlingSheriff = false, mm2CoinFarm = false, mm2GrabGun = false, mm2RoleEsp = false, mm2FastMode = true, mm2AntiFall = true,
+	farmeo = false,
+	antiAfk = false,
+	fly = false, speed = false, jump = false, infJump = false, noclip = false, invisible = false,
+	aimbot = false, fov = false, hitbox = false,
+	espMaster = false, espBox = false, espLine = false, espSkeleton = false, espName = false, espHealth = false, espDist = false, espBody = false, crosshair = false,
+	autoInteract = false, antiLag = false, fullbright = false, lowGrav = false, fovBoost = false,
+}
+local SET = {
+	WalkSpeed = 44, JumpPower = 82, FlySpeed = 58,
+	BoatFarmSpeed = 140, BoatFastSpeed = 260, BoatFlightHeight = 32, BoatHighHeight = 44,
+	FarmSpeed = 140, FastSpeed = 260,
+	TpInterval = 2.0,
+	AimFov = 140, AimSmooth = 0.25, HitboxSize = 6
+}
+
+local savedTps = {}
+local undoHistory = {}
+local tpIndex = 1
+local tpElapsed = 0
+
+local function pushUndo(entry)
+	table.insert(undoHistory, entry)
+	if #undoHistory > 25 then table.remove(undoHistory, 1) end
+end
+
+local function saveCurrentTp(infoLbl)
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		if infoLbl then infoLbl.Text = "información:\nSin personaje para guardar TP" end
+		return
+	end
+	local cf = root.CFrame
+	table.insert(savedTps, cf)
+	pushUndo({ kind = "save", index = #savedTps, cframe = cf })
+	if infoLbl then infoLbl.Text = "información:\nTP #" .. #savedTps .. " guardado (total: " .. #savedTps .. ")" end
+end
+
+local function deleteLastTp(infoLbl)
+	if #savedTps == 0 then
+		if infoLbl then infoLbl.Text = "información:\nNo hay TPs para borrar" end
+		return
+	end
+	local idx = #savedTps
+	local removed = table.remove(savedTps, idx)
+	if tpIndex > #savedTps then tpIndex = 1 end
+	pushUndo({ kind = "delete", index = idx, cframe = removed })
+	if infoLbl then infoLbl.Text = "información:\nTP #" .. idx .. " borrado (quedan: " .. #savedTps .. ")" end
+end
+
+local function undoTpAction(infoLbl)
+	local last = table.remove(undoHistory)
+	if not last then
+		if infoLbl then infoLbl.Text = "información:\nNada que deshacer en TP" end
+		return
+	end
+	if last.kind == "save" then
+		if savedTps[last.index] and savedTps[last.index] == last.cframe then
+			table.remove(savedTps, last.index)
+		else
+			for i = #savedTps, 1, -1 do
+				if savedTps[i] == last.cframe then
+					table.remove(savedTps, i)
+					break
+				end
+			end
+		end
+		if tpIndex > math.max(1, #savedTps) then tpIndex = 1 end
+		if infoLbl then infoLbl.Text = "información:\nGuardado de TP revertido (total: " .. #savedTps .. ")" end
+	elseif last.kind == "delete" then
+		local insertIdx = math.clamp(last.index, 1, #savedTps + 1)
+		table.insert(savedTps, insertIdx, last.cframe)
+		if infoLbl then infoLbl.Text = "información:\nTP #" .. insertIdx .. " restaurado (total: " .. #savedTps .. ")" end
+	end
+end
+
+-- ============================================================
+-- ANTI-LAG PRO (Máximo FPS, personajes 100% visibles e intactos)
+-- ============================================================
+local antiLagBackup = {
+	parts = {},
+	decals = {},
+	effects = {},
+	lighting = nil,
+	terrain = nil,
+}
+local antiLagConn = nil
+
+local function isPartOfAnyCharacter(obj)
+	if not obj then return false end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local c = plr.Character
+		if c and (obj == c or obj:IsDescendantOf(c)) then
+			return true
+		end
+	end
+	local anc = obj
+	while anc and anc ~= Workspace do
+		if anc:IsA("Model") and anc:FindFirstChildOfClass("Humanoid") then
+			return true
+		end
+		anc = anc.Parent
+	end
+	return false
+end
+
+local function optimizeMapObject(obj)
+	if not obj or not obj.Parent then return end
+	if isPartOfAnyCharacter(obj) then return end
+
+	if obj:IsA("BasePart") then
+		if antiLagBackup.parts[obj] == nil then
+			antiLagBackup.parts[obj] = {
+				Material = obj.Material,
+				Reflectance = obj.Reflectance,
+				CastShadow = obj.CastShadow,
+			}
+		end
+		pcall(function()
+			obj.Material = Enum.Material.SmoothPlastic
+			obj.Reflectance = 0
+			obj.CastShadow = false
+		end)
+	elseif obj:IsA("Decal") or obj:IsA("Texture") then
+		if antiLagBackup.decals[obj] == nil then
+			antiLagBackup.decals[obj] = obj.Transparency
+		end
+		pcall(function() obj.Transparency = 1 end)
+	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+		if antiLagBackup.effects[obj] == nil then
+			antiLagBackup.effects[obj] = obj.Enabled
+		end
+		pcall(function() obj.Enabled = false end)
+	elseif obj:IsA("PostEffect") or obj:IsA("BloomEffect") or obj:IsA("BlurEffect") or obj:IsA("DepthOfFieldEffect") or obj:IsA("SunRaysEffect") or obj:IsA("ColorCorrectionEffect") then
+		if antiLagBackup.effects[obj] == nil then
+			antiLagBackup.effects[obj] = obj.Enabled
+		end
+		pcall(function() obj.Enabled = false end)
+	end
+end
+
+local function setAntiLag(on)
+	if on then
+		if not antiLagBackup.lighting then
+			antiLagBackup.lighting = {
+				GlobalShadows = Lighting.GlobalShadows,
+				ShadowSoftness = Lighting.ShadowSoftness,
+				FogEnd = Lighting.FogEnd,
+				EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+				EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+			}
+		end
+		pcall(function()
+			Lighting.GlobalShadows = false
+			Lighting.ShadowSoftness = 0
+			Lighting.FogEnd = 9e9
+			Lighting.EnvironmentDiffuseScale = 0
+			Lighting.EnvironmentSpecularScale = 0
+		end)
+		for _, eff in ipairs(Lighting:GetChildren()) do
+			if eff:IsA("PostEffect") then
+				if antiLagBackup.effects[eff] == nil then antiLagBackup.effects[eff] = eff.Enabled end
+				pcall(function() eff.Enabled = false end)
+			elseif eff:IsA("Atmosphere") then
+				if antiLagBackup.effects[eff] == nil then antiLagBackup.effects[eff] = eff.Density end
+				pcall(function() eff.Density = 0 end)
+			end
+		end
+
+		local terrain = Workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			if not antiLagBackup.terrain then
+				antiLagBackup.terrain = {
+					WaterWaveSize = terrain.WaterWaveSize,
+					WaterWaveSpeed = terrain.WaterWaveSpeed,
+					WaterReflectance = terrain.WaterReflectance,
+					WaterTransparency = terrain.WaterTransparency,
+				}
+			end
+			pcall(function()
+				terrain.WaterWaveSize = 0
+				terrain.WaterWaveSpeed = 0
+				terrain.WaterReflectance = 0
+				terrain.WaterTransparency = 0
+			end)
+		end
+
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			optimizeMapObject(obj)
+		end
+
+		if antiLagConn then antiLagConn:Disconnect(); antiLagConn = nil end
+		antiLagConn = Workspace.DescendantAdded:Connect(function(obj)
+			if state.antiLag then
+				task.defer(optimizeMapObject, obj)
+			end
+		end)
+	else
+		if antiLagConn then antiLagConn:Disconnect(); antiLagConn = nil end
+
+		if antiLagBackup.lighting then
+			pcall(function()
+				Lighting.GlobalShadows = antiLagBackup.lighting.GlobalShadows
+				Lighting.ShadowSoftness = antiLagBackup.lighting.ShadowSoftness
+				Lighting.FogEnd = antiLagBackup.lighting.FogEnd
+				Lighting.EnvironmentDiffuseScale = antiLagBackup.lighting.EnvironmentDiffuseScale
+				Lighting.EnvironmentSpecularScale = antiLagBackup.lighting.EnvironmentSpecularScale
+			end)
+			antiLagBackup.lighting = nil
+		end
+
+		local terrain = Workspace:FindFirstChildOfClass("Terrain")
+		if terrain and antiLagBackup.terrain then
+			pcall(function()
+				terrain.WaterWaveSize = antiLagBackup.terrain.WaterWaveSize
+				terrain.WaterWaveSpeed = antiLagBackup.terrain.WaterWaveSpeed
+				terrain.WaterReflectance = antiLagBackup.terrain.WaterReflectance
+				terrain.WaterTransparency = antiLagBackup.terrain.WaterTransparency
+			end)
+			antiLagBackup.terrain = nil
+		end
+
+		for obj, saved in pairs(antiLagBackup.parts) do
+			if obj and obj.Parent then
+				pcall(function()
+					obj.Material = saved.Material
+					obj.Reflectance = saved.Reflectance
+					obj.CastShadow = saved.CastShadow
+				end)
+			end
+		end
+		table.clear(antiLagBackup.parts)
+
+		for obj, tr in pairs(antiLagBackup.decals) do
+			if obj and obj.Parent then
+				pcall(function() obj.Transparency = tr end)
+			end
+		end
+		table.clear(antiLagBackup.decals)
+
+		for obj, val in pairs(antiLagBackup.effects) do
+			if obj and obj.Parent then
+				pcall(function()
+					if obj:IsA("Atmosphere") then
+						obj.Density = val
+					else
+						obj.Enabled = val
+					end
+				end)
+			end
+		end
+		table.clear(antiLagBackup.effects)
+	end
+end
+
+local function pulseAfk() pcall(function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end) end
+player.Idled:Connect(function() if state.antiAfk then pulseAfk() end end)
+
+local UNIVERSAL = {
+	{ name = "Universal - Velocidad + Salto", tag = "universal speed jump", run = function() state.speed = true; state.jump = true end },
+	{ name = "Universal - Vuelo Libre", tag = "universal fly volar", run = function() state.fly = true; if setFly then setFly(true) end end },
+	{ name = "Universal - Anti-Lag FPS", tag = "universal fps optimizacion", run = function() state.antiLag = true; setAntiLag(true) end },
+}
+
+local pg = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 10)
+if not pg then return end
+if pg:FindFirstChild("JRDevilUnified") then pcall(function() pg.JRDevilUnified:Destroy() end) end
+
+local R, H = Color3.fromRGB(235, 42, 62), Color3.fromRGB(255, 85, 105)
+local HITBOX_COLOR = Color3.fromRGB(255, 45, 70)
+local function mk(cls, props, parent)
+	local o = Instance.new(cls)
+	for k, v in pairs(props or {}) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function corner(p, r) mk("UICorner", { CornerRadius = UDim.new(0, r or 4) }, p) end
+local function stroke(p, col, th) mk("UIStroke", { Color = col or R, Thickness = th or 1 }, p) end
+
+local gui = mk("ScreenGui", { Name = "JRDevilUnified", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, pg)
+local espLayer = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1 }, gui)
+local fovCircle = mk("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(SET.AimFov * 2, SET.AimFov * 2), BackgroundTransparency = 1, Visible = false, ZIndex = 2 }, gui)
+mk("UICorner", { CornerRadius = UDim.new(1, 0) }, fovCircle); stroke(fovCircle)
+local crossH = mk("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 2), BackgroundColor3 = R, BorderSizePixel = 0, Visible = false, ZIndex = 2 }, gui)
+local crossV = mk("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(2, 18), BackgroundColor3 = R, BorderSizePixel = 0, Visible = false, ZIndex = 2 }, gui)
+
+local function makeDraggable(target, handle, onTap)
+	local active, moved = nil, 0
+	handle.InputBegan:Connect(function(inp)
+		if not active and (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseButton1) then active, moved = inp, 0 end
+	end)
+	UIS.InputChanged:Connect(function(inp)
+		if inp == active and (inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType.MouseMovement) then
+			moved += inp.Delta.Magnitude
+			if moved > 6 then
+				local p = target.Position
+				target.Position = UDim2.new(p.X.Scale, p.X.Offset + inp.Delta.X, p.Y.Scale, p.Y.Offset + inp.Delta.Y)
+			end
+		end
+	end)
+	local function endInp(inp)
+		if inp == active then
+			local tap = moved <= 6; active, moved = nil, 0
+			if tap and onTap then onTap() end
+		end
+	end
+	handle.InputEnded:Connect(endInp); UIS.InputEnded:Connect(endInp)
+end
+
+local jrBtn = mk("TextButton", { Name = "JRDevilLogo", Size = UDim2.fromOffset(56, 56), Position = UDim2.fromOffset(20, 90), BackgroundColor3 = Color3.fromRGB(16, 10, 14), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 17, Text = "JR", AutoButtonColor = false, ZIndex = 30 }, gui)
+mk("UICorner", { CornerRadius = UDim.new(1, 0) }, jrBtn); stroke(jrBtn, nil, 2)
+
+local mainWin = mk("Frame", { Name = "MainPanel", Size = UDim2.fromOffset(420, 244), Position = UDim2.fromOffset(86, 80), BackgroundColor3 = Color3.fromRGB(14, 10, 14), BorderSizePixel = 0, Visible = state.panelOpen, ZIndex = 15 }, gui)
+corner(mainWin, 6); stroke(mainWin, nil, 1.5)
+local dragTop = mk("Frame", { Size = UDim2.new(1, -34, 0, 24), BackgroundTransparency = 1, ZIndex = 17 }, mainWin)
+mk("TextLabel", { Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = "JR DEVIL  //  HUB UNIFICADO", TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 18 }, dragTop)
+local closeX = mk("TextButton", { Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -27, 0, 2), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 130, 145), Font = Enum.Font.GothamBlack, TextSize = 12, Text = "X", ZIndex = 20 }, mainWin); corner(closeX)
+
+-- Mini panel Construye un Barco
+local shipWin = mk("Frame", { Name = "BuildABoatMiniPanel", Size = UDim2.fromOffset(212, 184), Position = UDim2.fromOffset(260, 86), BackgroundColor3 = Color3.fromRGB(16, 10, 14), BorderSizePixel = 0, Visible = state.shipPanelOpen, ZIndex = 26 }, gui)
+corner(shipWin, 6); stroke(shipWin, nil, 1.5)
+local shipDrag = mk("Frame", { Size = UDim2.new(1, -28, 0, 24), BackgroundTransparency = 1, ZIndex = 27 }, shipWin)
+mk("TextLabel", { Size = UDim2.new(1, -30, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = "construye un barco", TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 28 }, shipDrag)
+local shipClose = mk("TextButton", { Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -25, 0, 2), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 130, 145), Font = Enum.Font.GothamBlack, TextSize = 11, Text = "X", ZIndex = 29 }, shipWin); corner(shipClose)
+local shipBody = mk("ScrollingFrame", { Size = UDim2.new(1, -12, 1, -30), Position = UDim2.fromOffset(6, 26), BackgroundTransparency = 1, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 27 }, shipWin)
+mk("UIListLayout", { Padding = UDim.new(0, 5) }, shipBody)
+
+-- Mini panel Modo Diablo MM2
+local mm2Win = mk("Frame", { Name = "MM2DevilMiniPanel", Size = UDim2.fromOffset(212, 196), Position = UDim2.fromOffset(286, 104), BackgroundColor3 = Color3.fromRGB(16, 10, 14), BorderSizePixel = 0, Visible = state.mm2PanelOpen, ZIndex = 26 }, gui)
+corner(mm2Win, 6); stroke(mm2Win, nil, 1.5)
+local mm2Drag = mk("Frame", { Size = UDim2.new(1, -28, 0, 24), BackgroundTransparency = 1, ZIndex = 27 }, mm2Win)
+mk("TextLabel", { Size = UDim2.new(1, -30, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = "MM2 (modo diablo)", TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 28 }, mm2Drag)
+local mm2Close = mk("TextButton", { Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -25, 0, 2), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 130, 145), Font = Enum.Font.GothamBlack, TextSize = 11, Text = "X", ZIndex = 29 }, mm2Win); corner(mm2Close)
+local mm2Body = mk("ScrollingFrame", { Size = UDim2.new(1, -12, 1, -30), Position = UDim2.fromOffset(6, 26), BackgroundTransparency = 1, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 27 }, mm2Win)
+mk("UIListLayout", { Padding = UDim.new(0, 5) }, mm2Body)
+
+-- Mini panel Farmeo TP Universal
+local tpWin = mk("Frame", { Name = "TpFarmMiniPanel", Size = UDim2.fromOffset(212, 164), Position = UDim2.fromOffset(312, 122), BackgroundColor3 = Color3.fromRGB(16, 10, 14), BorderSizePixel = 0, Visible = state.tpPanelOpen, ZIndex = 26 }, gui)
+corner(tpWin, 6); stroke(tpWin, nil, 1.5)
+local tpDrag = mk("Frame", { Size = UDim2.new(1, -28, 0, 24), BackgroundTransparency = 1, ZIndex = 27 }, tpWin)
+mk("TextLabel", { Size = UDim2.new(1, -30, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = "farmeo tp", TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 28 }, tpDrag)
+local tpClose = mk("TextButton", { Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -25, 0, 2), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 130, 145), Font = Enum.Font.GothamBlack, TextSize = 11, Text = "X", ZIndex = 29 }, tpWin); corner(tpClose)
+local tpBody = mk("ScrollingFrame", { Size = UDim2.new(1, -12, 1, -30), Position = UDim2.fromOffset(6, 26), BackgroundTransparency = 1, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 27 }, tpWin)
+mk("UIListLayout", { Padding = UDim.new(0, 5) }, tpBody)
+
+local leftCol = mk("Frame", { Size = UDim2.new(0, 104, 1, -30), Position = UDim2.fromOffset(6, 26), BackgroundColor3 = Color3.fromRGB(22, 14, 20), BorderSizePixel = 0, ZIndex = 16 }, mainWin); corner(leftCol); mk("UIListLayout", { Padding = UDim.new(0, 4) }, leftCol)
+local midCol = mk("ScrollingFrame", { Size = UDim2.new(0, 154, 1, -30), Position = UDim2.fromOffset(116, 26), BackgroundColor3 = Color3.fromRGB(22, 14, 20), BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 16 }, mainWin); corner(midCol); mk("UIListLayout", { Padding = UDim.new(0, 4) }, midCol)
+local rightCol = mk("Frame", { Size = UDim2.new(0, 136, 1, -30), Position = UDim2.fromOffset(276, 26), BackgroundColor3 = Color3.fromRGB(22, 14, 20), BorderSizePixel = 0, ZIndex = 16 }, mainWin); corner(rightCol)
+
+local vpFrame = mk("ViewportFrame", { Size = UDim2.new(1, -12, 0, 116), Position = UDim2.fromOffset(6, 6), BackgroundColor3 = Color3.fromRGB(10, 8, 12), BorderSizePixel = 0, ZIndex = 17 }, rightCol); corner(vpFrame)
+vpFrame.CurrentCamera = mk("Camera", { CFrame = CFrame.new(Vector3.new(0, 1.6, 5.6), Vector3.new(0, 1.3, 0)) })
+
+local clonedCharModel
+local function rebuildMyCharacterPreview()
+	if clonedCharModel then pcall(function() clonedCharModel:Destroy() end) clonedCharModel = nil end
+	local char = player.Character; if not char then return end
+	local oldA = char.Archivable; char.Archivable = true
+	local ok, clone = pcall(function() return char:Clone() end)
+	char.Archivable = oldA
+	if ok and clone then
+		clone.Name = "MyRealCharPreview"
+		for _, d in ipairs(clone:GetDescendants()) do
+			if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("Sound") then pcall(function() d:Destroy() end)
+			elseif d:IsA("BasePart") then d.Anchored = true; d.CanCollide = false end
+		end
+		clone.PrimaryPart = clone.PrimaryPart or clone:FindFirstChild("HumanoidRootPart") or clone:FindFirstChildWhichIsA("BasePart")
+		if clone.PrimaryPart then clone:PivotTo(CFrame.identity) end
+		clone.Parent = vpFrame; clonedCharModel = clone
+	end
+end
+rebuildMyCharacterPreview()
+
+mk("TextLabel", { Size = UDim2.new(1, -12, 0, 24), Position = UDim2.fromOffset(6, 128), BackgroundTransparency = 1, Text = "usuario: " .. (player and player.Name or "Jugador"), TextColor3 = Color3.fromRGB(245, 225, 230), Font = Enum.Font.GothamBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, ZIndex = 17 }, rightCol)
+local infoLbl = mk("TextLabel", { Size = UDim2.new(1, -12, 0, 48), Position = UDim2.fromOffset(6, 154), BackgroundTransparency = 1, Text = "información:\nListo para usar", TextColor3 = H, Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, ZIndex = 17 }, rightCol)
+
+local navButtons, rebuildMid = {}, nil
+local function setSection(sec)
+	state.section = sec
+	for k, b in pairs(navButtons) do
+		local act = k == sec
+		b.BackgroundColor3 = act and Color3.fromRGB(68, 16, 26) or Color3.fromRGB(32, 20, 28)
+		b.TextColor3 = act and H or Color3.fromRGB(235, 220, 225)
+	end
+	if rebuildMid then rebuildMid() end
+end
+
+for _, secName in ipairs({ "jugador", "aimbot", "ESP", "juegos", "configuración" }) do
+	local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Color3.fromRGB(32, 20, 28), Text = "  " .. secName, TextColor3 = Color3.fromRGB(235, 220, 225), Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 18 }, leftCol)
+	corner(b); navButtons[secName] = b; b.MouseButton1Click:Connect(function() setSection(secName) end)
+end
+
+local flyBV, flyBG
+local function stopFly()
+	if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
+	if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
+end
+function setFly(on)
+	stopFly()
+	local root = on and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	flyBV = mk("BodyVelocity", { MaxForce = Vector3.one * 1e5, P = 1.25e4, Velocity = Vector3.zero }, root)
+	flyBG = mk("BodyGyro", { MaxTorque = Vector3.one * 1e5, P = 9e4, D = 500, CFrame = root.CFrame }, root)
+end
+
+local savedTrans = {}
+local function applyCharacterInvisibility(on)
+	local char = player.Character; if not char then return end
+	if on then
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
+				if savedTrans[obj] == nil then savedTrans[obj] = obj.Transparency end
+				pcall(function() obj.Transparency = 1; obj.LocalTransparencyModifier = 1 end)
+			elseif obj:IsA("Decal") then
+				if savedTrans[obj] == nil then savedTrans[obj] = obj.Transparency end
+				pcall(function() obj.Transparency = 1 end)
+			elseif obj:IsA("BillboardGui") then
+				if savedTrans[obj] == nil then savedTrans[obj] = obj.Enabled end
+				pcall(function() obj.Enabled = false end)
+			end
+		end
+	else
+		for obj, val in pairs(savedTrans) do
+			if obj and obj.Parent then
+				pcall(function()
+					if obj:IsA("BasePart") then obj.Transparency = val; obj.LocalTransparencyModifier = 0
+					elseif obj:IsA("Decal") then obj.Transparency = val
+					elseif obj:IsA("BillboardGui") then obj.Enabled = val end
+				end)
+			end
+		end
+		table.clear(savedTrans)
+	end
+end
+
+local hitboxBackup = {}
+local function applyHitboxToPlayers(on)
+	for _, p in ipairs(Players:GetPlayers()) do
+		local hrp = p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			if on then
+				if hitboxBackup[hrp] == nil then
+					hitboxBackup[hrp] = {
+						Size = hrp.Size,
+						Transparency = hrp.Transparency,
+						Material = hrp.Material,
+						Color = hrp.Color,
+						CanCollide = hrp.CanCollide,
+					}
+				end
+				pcall(function()
+					hrp.Size = Vector3.one * SET.HitboxSize
+					hrp.Material = Enum.Material.Neon
+					hrp.Color = HITBOX_COLOR
+					hrp.Transparency = 0.45
+					hrp.CanCollide = false
+				end)
+			else
+				local orig = hitboxBackup[hrp]
+				pcall(function()
+					if orig then
+						hrp.Size = orig.Size
+						hrp.Material = orig.Material
+						hrp.Color = orig.Color
+						hrp.Transparency = orig.Transparency
+						hrp.CanCollide = orig.CanCollide
+					else
+						hrp.Size = Vector3.new(2, 2, 1)
+						hrp.Material = Enum.Material.Plastic
+						hrp.Transparency = 1
+						hrp.CanCollide = false
+					end
+				end)
+				hitboxBackup[hrp] = nil
+			end
+		end
+	end
+end
+
+local function hookPlayerHitbox(plr)
+	if plr == player then return end
+	plr.CharacterAdded:Connect(function(char)
+		if state.hitbox then
+			task.spawn(function()
+				local hrp = char:WaitForChild("HumanoidRootPart", 8)
+				if hrp and state.hitbox then
+					task.wait(0.25)
+					applyHitboxToPlayers(true)
+				end
+			end)
+		end
+	end)
+end
+for _, plr in ipairs(Players:GetPlayers()) do hookPlayerHitbox(plr) end
+Players.PlayerAdded:Connect(hookPlayerHitbox)
+
+local farmBV, flingBAV, charParts, currentStageIdx, chestClaimTimer, respawnPauseUntil = nil, nil, {}, 1, 0, 0
+
+local function clearFarmBV(char)
+	if farmBV then pcall(function() farmBV:Destroy() end) farmBV = nil end
+	if flingBAV then pcall(function() flingBAV:Destroy() end) flingBAV = nil end
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if root then
+		for _, c in ipairs(root:GetChildren()) do
+			if c.Name == "JRDevilBV" or c.Name == "JRDevilBAV" then pcall(function() c:Destroy() end) end
+		end
+	end
+end
+local function setFarmBV(root, vel)
+	if not root then return end
+	if not farmBV or farmBV.Parent ~= root then
+		if farmBV then pcall(function() farmBV:Destroy() end) end
+		farmBV = mk("BodyVelocity", { Name = "JRDevilBV", MaxForce = Vector3.one * 1e7, P = 5e4 }, root)
+	end
+	farmBV.Velocity = vel
+end
+
+local function hasTool(plr, toolName)
+	if not plr then return false end
+	local bp = plr:FindFirstChildOfClass("Backpack")
+	if bp and bp:FindFirstChild(toolName) then return true end
+	return plr.Character and plr.Character:FindFirstChild(toolName) ~= nil
+end
+local function isLocalInnocent() return not hasTool(player, "Knife") and not hasTool(player, "Gun") end
+local function findRoleTarget(roleTool)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and hasTool(plr, roleTool) and plr.Character then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			local head = plr.Character:FindFirstChild("Head")
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and hum and hum.Health > 0 then return plr, hrp, head or hrp end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function tpAndActivateFling(root, targetHrp)
+	if not root or not targetHrp then return end
+	for _, part in ipairs(charParts) do
+		if part and part.Parent and part:IsA("BasePart") then pcall(function() part.CanCollide = true end) end
+	end
+	if not flingBAV or flingBAV.Parent ~= root then
+		if flingBAV then pcall(function() flingBAV:Destroy() end) end
+		flingBAV = mk("BodyAngularVelocity", { Name = "JRDevilBAV", MaxTorque = Vector3.new(math.huge, math.huge, math.huge), P = math.huge, AngularVelocity = Vector3.new(0, 99999, 0) }, root)
+	end
+	pcall(function()
+		root.CFrame = targetHrp.CFrame * CFrame.new(math.random(-2, 2) * 0.25, 0, math.random(-2, 2) * 0.25)
+		root.AssemblyLinearVelocity = Vector3.new(0, 1500, 0) + (targetHrp.Position - root.Position).Unit * 900
+		root.AssemblyAngularVelocity = Vector3.new(0, 99999, 0)
+	end)
+end
+
+local function hookChar(char)
+	if not char then return end
+	clearFarmBV(char); stopFly(); table.clear(charParts)
+	for _, p in ipairs(char:GetDescendants()) do if p:IsA("BasePart") then table.insert(charParts, p) end end
+	local hum = char:WaitForChild("Humanoid", 10)
+	if hum then hum.Died:Connect(function() clearFarmBV(char); stopFly() end) end
+end
+if player.Character then hookChar(player.Character) end
+player.CharacterAdded:Connect(function(char)
+	currentStageIdx, chestClaimTimer, respawnPauseUntil = 1, 0, os.clock() + 1.0
+	hookChar(char)
+	if state.invisible then applyCharacterInvisibility(true) end
+	if state.fly then setFly(true) end
+	if state.hitbox then task.delay(0.3, function() if state.hitbox then applyHitboxToPlayers(true) end end) end
+end)
+
+local function getBoatTarget(rootPos)
+	local flightH = state.boatHighFly and SET.BoatHighHeight or SET.BoatFlightHeight
+	local norm = Workspace:FindFirstChild("BoatStages") and Workspace.BoatStages:FindFirstChild("NormalStages")
+	local theEnd = norm and norm:FindFirstChild("TheEnd")
+	if theEnd then
+		local chest = theEnd:FindFirstChild("GoldenChest")
+		local p = (chest and (chest:FindFirstChild("Trigger") or chest:FindFirstChildWhichIsA("BasePart", true))) or theEnd:FindFirstChild("GoldenBlock")
+		if p and p:IsA("BasePart") then return p.Position, "cofre", true end
+	end
+	if norm and not state.boatRushChest then
+		for i = currentStageIdx, 10 do
+			local st = norm:FindFirstChild("CaveStage" .. i)
+			local part = st and (st:FindFirstChild("DarknessPart") or st:FindFirstChildWhichIsA("BasePart", true))
+			if part then
+				if (Vector2.new(part.Position.X, part.Position.Z) - Vector2.new(rootPos.X, rootPos.Z)).Magnitude < 25 then currentStageIdx = math.min(i + 1, 10) end
+				return Vector3.new(part.Position.X, math.max(part.Position.Y + flightH, flightH), part.Position.Z), "zona " .. i .. "/10", false
+			end
+		end
+	end
+	return Vector3.new(0, flightH, rootPos.Z - 200), "recorrido", false
+end
+
+local function equipKnifeIfMurderer()
+	local char = player.Character; if not char then return nil end
+	local hum = char:FindFirstChildOfClass("Humanoid"); if not hum then return nil end
+	local equipped = char:FindFirstChild("Knife")
+	if equipped and equipped:IsA("Tool") then return equipped end
+	local bp = player:FindFirstChildOfClass("Backpack")
+	local knife = bp and bp:FindFirstChild("Knife")
+	if knife and knife:IsA("Tool") then pcall(function() hum:EquipTool(knife) end); return knife end
+	return nil
+end
+
+local function getPlayerRole(plr)
+	if hasTool(plr, "Knife") then return "ASESINO", Color3.fromRGB(255, 45, 70) end
+	if hasTool(plr, "Gun") then return "SHERIFF", Color3.fromRGB(65, 160, 255) end
+	return "INOCENTE", Color3.fromRGB(55, 240, 120)
+end
+
+local function findNextVictim(rootPos)
+	local bestPlr, bestHrp, bestDist = nil, nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and plr.Character then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and hum and hum.Health > 0 then
+				local d = (hrp.Position - rootPos).Magnitude
+				if d < bestDist then bestDist, bestPlr, bestHrp = d, plr, hrp end
+			end
+		end
+	end
+	return bestPlr, bestHrp
+end
+
+local function findGunDropPart()
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d.Name == "GunDrop" then
+			if d:IsA("BasePart") then return d end
+			local p = d:FindFirstChildWhichIsA("BasePart", true)
+			if p then return p end
+		end
+	end
+	return nil
+end
+
+local function findNearestCoin(rootPos)
+	local best, bestDist = nil, math.huge
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("BasePart") and (d.Name == "Coin_Server" or d.Name == "Coin") then
+			local dist = (d.Position - rootPos).Magnitude
+			if dist < bestDist then bestDist, best = dist, d end
+		end
+	end
+	return best
+end
+
+local function styleToggle(btn, key, text)
+	local on = state[key]
+	btn.Text = (on and "[ON] " or "[OFF] ") .. text
+	btn.BackgroundColor3 = on and Color3.fromRGB(68, 16, 26) or Color3.fromRGB(32, 20, 28)
+	btn.TextColor3 = on and H or Color3.fromRGB(235, 220, 225)
+end
+
+local function bindToggle(btn, key, text, onToggle)
+	styleToggle(btn, key, text)
+	btn.MouseButton1Click:Connect(function()
+		state[key] = not state[key]; styleToggle(btn, key, text)
+		infoLbl.Text = "información:\n" .. text .. (state[key] and " activo" or " apagado")
+		if key == "farmeo" and state.farmeo then
+			tpIndex, tpElapsed = 1, SET.TpInterval
+			if #savedTps == 0 then
+				infoLbl.Text = "información:\nGuarda al menos 1 TP primero"
+			end
+		end
+		if key == "boatAutoFarm" then currentStageIdx, chestClaimTimer = 1, 0 end
+		if (key == "mm2FlingSheriff" or key == "mm2InnocentCombo") and state[key] then
+			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			local _, sHrp = findRoleTarget("Gun")
+			if root and sHrp then tpAndActivateFling(root, sHrp) end
+		end
+		if not state.boatAutoFarm and not state.mm2KillAll and not state.mm2InnocentCombo and not state.mm2FlingSheriff and not state.mm2CoinFarm and not state.mm2GrabGun then
+			clearFarmBV(player.Character)
+		end
+		if onToggle then onToggle(state[key]) end
+	end)
+end
+
+-- Mini panel Construye un Barco
+local bSpeedRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, ZIndex = 28 }, shipBody)
+local bSpeedBtn = mk("TextButton", { Size = UDim2.new(1, -54, 1, 0), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 29 }, bSpeedRow); corner(bSpeedBtn)
+local bMinus = mk("TextButton", { Size = UDim2.fromOffset(24, 28), Position = UDim2.new(1, -50, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 140, 150), Font = Enum.Font.GothamBlack, TextSize = 12, Text = "-", ZIndex = 29 }, bSpeedRow); corner(bMinus)
+local bPlus = mk("TextButton", { Size = UDim2.fromOffset(24, 28), Position = UDim2.new(1, -24, 0, 0), BackgroundColor3 = Color3.fromRGB(68, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 12, Text = "+", ZIndex = 29 }, bSpeedRow)
+local function refreshBoatSpeed()
+	local spd = state.boatFastMode and SET.BoatFastSpeed or SET.BoatFarmSpeed
+	bSpeedBtn.Text = (state.boatFastMode and "[ON] " or "[OFF] ") .. "vel " .. spd
+	bSpeedBtn.BackgroundColor3 = state.boatFastMode and Color3.fromRGB(68, 16, 26) or Color3.fromRGB(32, 20, 28)
+	bSpeedBtn.TextColor3 = state.boatFastMode and H or Color3.fromRGB(235, 220, 225)
+end
+local function stepBoatSpeed(d)
+	if state.boatFastMode then SET.BoatFastSpeed = math.clamp(SET.BoatFastSpeed + d, 160, 700)
+	else SET.BoatFarmSpeed = math.clamp(SET.BoatFarmSpeed + d, 80, 400) end
+	refreshBoatSpeed(); infoLbl.Text = "información:\nVelocidad barco: " .. (state.boatFastMode and SET.BoatFastSpeed or SET.BoatFarmSpeed)
+end
+refreshBoatSpeed()
+bSpeedBtn.MouseButton1Click:Connect(function() state.boatFastMode = not state.boatFastMode; refreshBoatSpeed() end)
+bMinus.MouseButton1Click:Connect(function() stepBoatSpeed(-40) end)
+bPlus.MouseButton1Click:Connect(function() stepBoatSpeed(40) end)
+
+for _, item in ipairs({
+	{ "auto farm", "boatAutoFarm" },
+	{ "vuelo alto", "boatHighFly" },
+	{ "anti caida", "boatAntiFall" },
+	{ "ir al cofre", "boatRushChest" },
+	{ "anti afk", "antiAfk", function(on) if on then pulseAfk() end end },
+}) do
+	local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 28 }, shipBody); corner(b)
+	bindToggle(b, item[2], item[1], item[3])
+end
+makeDraggable(shipWin, shipDrag)
+shipClose.MouseButton1Click:Connect(function() state.shipPanelOpen = false; shipWin.Visible = false end)
+
+-- Mini panel Modo Diablo MM2
+local mSpeedRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, ZIndex = 28 }, mm2Body)
+local mSpeedBtn = mk("TextButton", { Size = UDim2.new(1, -54, 1, 0), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 29 }, mSpeedRow); corner(mSpeedBtn)
+local mMinus = mk("TextButton", { Size = UDim2.fromOffset(24, 28), Position = UDim2.new(1, -50, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 140, 150), Font = Enum.Font.GothamBlack, TextSize = 12, Text = "-", ZIndex = 29 }, mSpeedRow); corner(mMinus)
+local mPlus = mk("TextButton", { Size = UDim2.fromOffset(24, 28), Position = UDim2.new(1, -24, 0, 0), BackgroundColor3 = Color3.fromRGB(68, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 12, Text = "+", ZIndex = 29 }, mSpeedRow)
+local function refreshMm2Speed()
+	local spd = state.mm2FastMode and SET.FastSpeed or SET.FarmSpeed
+	mSpeedBtn.Text = (state.mm2FastMode and "[ON] " or "[OFF] ") .. "vel " .. spd
+	mSpeedBtn.BackgroundColor3 = state.mm2FastMode and Color3.fromRGB(68, 16, 26) or Color3.fromRGB(32, 20, 28)
+	mSpeedBtn.TextColor3 = state.mm2FastMode and H or Color3.fromRGB(235, 220, 225)
+end
+local function stepMm2Speed(d)
+	if state.mm2FastMode then SET.FastSpeed = math.clamp(SET.FastSpeed + d, 140, 500)
+	else SET.FarmSpeed = math.clamp(SET.FarmSpeed + d, 80, 350) end
+	refreshMm2Speed(); infoLbl.Text = "información:\nVelocidad MM2: " .. (state.mm2FastMode and SET.FastSpeed or SET.FarmSpeed)
+end
+refreshMm2Speed()
+mSpeedBtn.MouseButton1Click:Connect(function() state.mm2FastMode = not state.mm2FastMode; refreshMm2Speed() end)
+mMinus.MouseButton1Click:Connect(function() stepMm2Speed(-30) end)
+mPlus.MouseButton1Click:Connect(function() stepMm2Speed(30) end)
+
+for _, item in ipairs({
+	{ "matar a todos", "mm2KillAll" },
+	{ "fling sheriff", "mm2FlingSheriff" },
+	{ "combo inocente", "mm2InnocentCombo" },
+	{ "esp roles mm2", "mm2RoleEsp" },
+	{ "ir al arma", "mm2GrabGun" },
+	{ "farm monedas", "mm2CoinFarm" },
+	{ "anti caida", "mm2AntiFall" },
+}) do
+	local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 28 }, mm2Body); corner(b)
+	bindToggle(b, item[2], item[1])
+end
+makeDraggable(mm2Win, mm2Drag)
+mm2Close.MouseButton1Click:Connect(function() state.mm2PanelOpen = false; mm2Win.Visible = false end)
+
+-- Mini panel Farmeo TP
+local tpFarmToggleBtn = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 28 }, tpBody); corner(tpFarmToggleBtn)
+bindToggle(tpFarmToggleBtn, "farmeo", "farmeo")
+
+local tpSaveRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, ZIndex = 28 }, tpBody)
+local tpSaveBtn = mk("TextButton", { Size = UDim2.new(1, -94, 1, 0), BackgroundColor3 = Color3.fromRGB(54, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 10, Text = "guardar tp", ZIndex = 29 }, tpSaveRow); corner(tpSaveBtn)
+local tpMinusBtn = mk("TextButton", { Size = UDim2.fromOffset(20, 28), Position = UDim2.new(1, -90, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 140, 150), Font = Enum.Font.GothamBlack, TextSize = 11, Text = "-", ZIndex = 29 }, tpSaveRow); corner(tpMinusBtn)
+local tpTimeLbl = mk("TextLabel", { Size = UDim2.fromOffset(46, 28), Position = UDim2.new(1, -68, 0, 0), BackgroundColor3 = Color3.fromRGB(32, 20, 28), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 9, Text = string.format("%.1fs", SET.TpInterval), ZIndex = 29 }, tpSaveRow); corner(tpTimeLbl)
+local tpPlusBtn = mk("TextButton", { Size = UDim2.fromOffset(20, 28), Position = UDim2.new(1, -20, 0, 0), BackgroundColor3 = Color3.fromRGB(68, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 11, Text = "+", ZIndex = 29 }, tpSaveRow); corner(tpPlusBtn)
+
+local function refreshTpTime()
+	tpTimeLbl.Text = string.format("%.1fs", SET.TpInterval)
+	infoLbl.Text = "información:\nTiempo TP: " .. string.format("%.1fs", SET.TpInterval)
+end
+tpSaveBtn.MouseButton1Click:Connect(function() saveCurrentTp(infoLbl) end)
+tpMinusBtn.MouseButton1Click:Connect(function() SET.TpInterval = math.clamp(math.floor((SET.TpInterval - 0.5) * 10 + 0.5) / 10, 0.5, 30); refreshTpTime() end)
+tpPlusBtn.MouseButton1Click:Connect(function() SET.TpInterval = math.clamp(math.floor((SET.TpInterval + 0.5) * 10 + 0.5) / 10, 0.5, 30); refreshTpTime() end)
+
+local tpDelBtn = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = Color3.fromRGB(54, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 10, Text = "borrar tp", ZIndex = 28 }, tpBody); corner(tpDelBtn)
+tpDelBtn.MouseButton1Click:Connect(function() deleteLastTp(infoLbl) end)
+
+local tpUndoBtn = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = Color3.fromRGB(54, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 10, Text = "deshacer tp", ZIndex = 28 }, tpBody); corner(tpUndoBtn)
+tpUndoBtn.MouseButton1Click:Connect(function() undoTpAction(infoLbl) end)
+
+makeDraggable(tpWin, tpDrag)
+tpClose.MouseButton1Click:Connect(function() state.tpPanelOpen = false; tpWin.Visible = false end)
+
+local function addToggleOption(text, key, onToggle)
+	local b = mk("TextButton", { Size = UDim2.new(1, -6, 0, 26), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 18 }, midCol); corner(b)
+	bindToggle(b, key, text, onToggle)
+end
+local function addActionOption(text, cb)
+	local b = mk("TextButton", { Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Color3.fromRGB(54, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 10, Text = text, ZIndex = 18 }, midCol); corner(b)
+	b.MouseButton1Click:Connect(cb)
+end
+
+local function renderGameSearchList(holder, qText)
+	for _, c in ipairs(holder:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+	local q = string.lower(qText or "")
+	if q == "" then return end
+	local n = 0
+	for _, e in ipairs(UNIVERSAL) do
+		if string.find(string.lower(e.name .. " " .. (e.tag or "")), q, 1, true) then
+			n += 1
+			local r = mk("TextButton", { Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Color3.fromRGB(36, 18, 26), TextColor3 = H, Font = Enum.Font.GothamBold, TextSize = 10, Text = "▶ " .. e.name, TextWrapped = true, ZIndex = 19 }, holder); corner(r)
+			r.MouseButton1Click:Connect(function() pcall(e.run, e); infoLbl.Text = "información:\nEjecutado: " .. e.name end)
+		end
+	end
+	if n == 0 then
+		corner(mk("TextButton", { Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Color3.fromRGB(45, 18, 22), TextColor3 = Color3.fromRGB(255, 140, 150), Font = Enum.Font.Gotham, TextSize = 10, Text = "Sin resultados para: " .. qText, ZIndex = 19 }, holder))
+	end
+end
+
+rebuildMid = function()
+	for _, c in ipairs(midCol:GetChildren()) do if not c:IsA("UIListLayout") then c:Destroy() end end
+	if state.section == "jugador" then
+		addToggleOption("volar", "fly", setFly); addToggleOption("velocidad", "speed"); addToggleOption("salto alto", "jump")
+		addToggleOption("saltos infinito", "infJump"); addToggleOption("traspasar paredes", "noclip"); addToggleOption("invisibilidad", "invisible", applyCharacterInvisibility)
+		addActionOption("reiniciar personaje", function() local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid"); if h then h.Health = 0 end end)
+	elseif state.section == "aimbot" then
+		addToggleOption("aimbot cabeza", "aimbot"); addToggleOption("mostrar FOV", "fov", function(on) fovCircle.Visible = on end)
+
+		local hbRow = mk("Frame", { Size = UDim2.new(1, -6, 0, 26), BackgroundTransparency = 1, ZIndex = 18 }, midCol)
+		local hbBtn = mk("TextButton", { Size = UDim2.new(1, -52, 1, 0), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 19 }, hbRow); corner(hbBtn)
+		local hbMinus = mk("TextButton", { Size = UDim2.fromOffset(24, 26), Position = UDim2.new(1, -48, 0, 0), BackgroundColor3 = Color3.fromRGB(58, 16, 24), TextColor3 = Color3.fromRGB(255, 140, 150), Font = Enum.Font.GothamBlack, TextSize = 12, Text = "-", ZIndex = 19 }, hbRow); corner(hbMinus)
+		local hbPlus = mk("TextButton", { Size = UDim2.fromOffset(24, 26), Position = UDim2.new(1, -24, 0, 0), BackgroundColor3 = Color3.fromRGB(68, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 12, Text = "+", ZIndex = 19 }, hbRow)
+		local function refreshHitboxBtn()
+			styleToggle(hbBtn, "hitbox", "hitbox " .. SET.HitboxSize)
+		end
+		refreshHitboxBtn()
+		hbBtn.MouseButton1Click:Connect(function()
+			state.hitbox = not state.hitbox
+			refreshHitboxBtn()
+			applyHitboxToPlayers(state.hitbox)
+			infoLbl.Text = "información:\nhitbox " .. SET.HitboxSize .. (state.hitbox and " activo" or " apagado")
+		end)
+		local function stepHitbox(d)
+			SET.HitboxSize = math.clamp(SET.HitboxSize + d, 2, 30)
+			refreshHitboxBtn()
+			if state.hitbox then applyHitboxToPlayers(true) end
+			infoLbl.Text = "información:\nTamaño hitbox: " .. SET.HitboxSize
+		end
+		hbMinus.MouseButton1Click:Connect(function() stepHitbox(-2) end)
+		hbPlus.MouseButton1Click:Connect(function() stepHitbox(2) end)
+	elseif state.section == "ESP" then
+		for _, item in ipairs({ { "activar ESP", "espMaster" }, { "roles mm2", "mm2RoleEsp" }, { "caja (box)", "espBox" }, { "línea (tracer)", "espLine" }, { "esqueleto", "espSkeleton" }, { "nombre", "espName" }, { "vida (HP)", "espHealth" }, { "distancia (m)", "espDist" }, { "silueta (body)", "espBody" } }) do
+			addToggleOption(item[1], item[2])
+		end
+		addToggleOption("mira central", "crosshair", function(on) crossH.Visible = on; crossV.Visible = on end)
+	elseif state.section == "juegos" then
+		local tpBtn = mk("TextButton", { Name = "TpFarmMiniBtn", Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(58, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, Text = "farmeo tp", ZIndex = 19 }, midCol); corner(tpBtn); stroke(tpBtn)
+		tpBtn.MouseButton1Click:Connect(function() state.tpPanelOpen = not state.tpPanelOpen; tpWin.Visible = state.tpPanelOpen; infoLbl.Text = "información:\nPanel Farmeo TP " .. (state.tpPanelOpen and "abierto" or "cerrado") end)
+
+		local boatBtn = mk("TextButton", { Name = "ConstruyeUnBarcoBtn", Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(58, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, Text = "construye un barco", ZIndex = 19 }, midCol); corner(boatBtn); stroke(boatBtn)
+		boatBtn.MouseButton1Click:Connect(function() state.shipPanelOpen = not state.shipPanelOpen; shipWin.Visible = state.shipPanelOpen; infoLbl.Text = "información:\nPanel barco " .. (state.shipPanelOpen and "abierto" or "cerrado") end)
+
+		local mm2Btn = mk("TextButton", { Name = "MM2DevilBtn", Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(58, 16, 26), TextColor3 = H, Font = Enum.Font.GothamBlack, TextSize = 10, Text = "MM2 (modo diablo)", ZIndex = 19 }, midCol); corner(mm2Btn); stroke(mm2Btn)
+		mm2Btn.MouseButton1Click:Connect(function() state.mm2PanelOpen = not state.mm2PanelOpen; mm2Win.Visible = state.mm2PanelOpen; infoLbl.Text = "información:\nPanel MM2 " .. (state.mm2PanelOpen and "abierto" or "cerrado") end)
+
+		local box = mk("TextBox", { Name = "GameSearchBox", Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Color3.fromRGB(16, 10, 14), TextColor3 = Color3.fromRGB(255, 235, 240), PlaceholderText = "Buscar función o script...", PlaceholderColor3 = Color3.fromRGB(165, 130, 140), Font = Enum.Font.GothamBold, TextSize = 10, Text = state.searchText, ClearTextOnFocus = false, ZIndex = 19 }, midCol); corner(box); stroke(box)
+		local holder = mk("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 18 }, midCol); mk("UIListLayout", { Padding = UDim.new(0, 4) }, holder)
+		box:GetPropertyChangedSignal("Text"):Connect(function() state.searchText = box.Text; renderGameSearchList(holder, state.searchText) end)
+		renderGameSearchList(holder, state.searchText)
+	elseif state.section == "configuración" then
+		addToggleOption("anti-lag", "antiLag", setAntiLag)
+		addToggleOption("fullbright", "fullbright", function(on) Lighting.Brightness = on and 3 or 1 end)
+		addToggleOption("baja gravedad", "lowGrav", function(on) Workspace.Gravity = on and 85 or 196.2 end)
+		addToggleOption("cámara FOV 105", "fovBoost", function(on) camera.FieldOfView = on and 105 or 70 end)
+		addActionOption("actualizar personaje", rebuildMyCharacterPreview)
+	end
+end
+
+local function togglePanel(force) state.panelOpen = force ~= nil and force or not state.panelOpen; mainWin.Visible = state.panelOpen end
+makeDraggable(jrBtn, jrBtn, function() togglePanel() end); makeDraggable(mainWin, dragTop)
+closeX.MouseButton1Click:Connect(function() togglePanel(false) end)
+UIS.JumpRequest:Connect(function() if state.infJump then local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid"); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end end)
+
+task.spawn(function()
+	local last = os.clock()
+	while gui and gui.Parent do
+		local now = os.clock(); local stepDt = now - last; last = now
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local killActive = state.mm2KillAll and hasTool(player, "Knife")
+		local comboActive = state.mm2InnocentCombo and isLocalInnocent()
+		local flingActive = state.mm2FlingSheriff or comboActive
+		local mm2Active = killActive or flingActive or state.mm2GrabGun or state.mm2CoinFarm
+
+		if state.farmeo and char and hum and root and hum.Health > 0 then
+			if #savedTps > 0 then
+				tpElapsed += stepDt
+				if tpElapsed >= SET.TpInterval then
+					tpElapsed = 0
+					if tpIndex > #savedTps then tpIndex = 1 end
+					local targetCf = savedTps[tpIndex]
+					pcall(function()
+						root.AssemblyLinearVelocity = Vector3.zero
+						root.AssemblyAngularVelocity = Vector3.zero
+						root.CFrame = targetCf
+					end)
+					infoLbl.Text = "información:\nFarmeo TP #" .. tpIndex .. "/" .. #savedTps .. " (" .. string.format("%.1f", SET.TpInterval) .. "s)"
+					tpIndex += 1
+					if tpIndex > #savedTps then tpIndex = 1 end
+				end
+			else
+				infoLbl.Text = "información:\nSin lugares guardados"
+			end
+		else
+			tpElapsed = SET.TpInterval
+		end
+
+		if state.boatAutoFarm and char and hum and root and hum.Health > 0 and now >= respawnPauseUntil then
+			if flingBAV then pcall(function() flingBAV:Destroy() end) flingBAV = nil end
+			if state.boatAntiFall then for _, part in ipairs(charParts) do if part and part.Parent and part.CanCollide then part.CanCollide = false end end end
+			local flightH = state.boatHighFly and SET.BoatHighHeight or SET.BoatFlightHeight
+			local baseSpd = state.boatFastMode and SET.BoatFastSpeed or SET.BoatFarmSpeed
+			local targetPos, label, isChest = getBoatTarget(root.Position)
+			local horizDist = (Vector2.new(targetPos.X, targetPos.Z) - Vector2.new(root.Position.X, root.Position.Z)).Magnitude
+			local goalY = isChest and (horizDist < 28 and targetPos.Y + 1 or math.max(targetPos.Y + 8, flightH)) or math.max(targetPos.Y, flightH)
+			local goal = Vector3.new(targetPos.X, goalY, targetPos.Z)
+			local diff = goal - root.Position
+			if isChest and diff.Magnitude < 9 then
+				chestClaimTimer += stepDt
+				local w = math.sin(now * 14) * 10
+				setFarmBV(root, Vector3.new(w, -8, w * 0.5))
+				infoLbl.Text = "información:\ncofre (" .. string.format("%.1f", math.max(0, 1.8 - chestClaimTimer)) .. "s)"
+				if chestClaimTimer >= 1.8 then chestClaimTimer, currentStageIdx = 0, 1; clearFarmBV(char); hum.Health = 0 end
+			else
+				chestClaimTimer = 0
+				local u = diff.Magnitude > 0.1 and diff.Unit or Vector3.zero
+				local spd = isChest and horizDist < 28 and math.min(baseSpd, 85) or baseSpd
+				setFarmBV(root, Vector3.new(u.X * spd, (goal.Y - root.Position.Y) * (state.boatAntiFall and 7 or 4), u.Z * spd))
+				infoLbl.Text = "información:\n" .. label .. " (" .. math.floor(diff.Magnitude) .. "m)"
+			end
+		elseif mm2Active and char and hum and root and hum.Health > 0 then
+			local spd = state.mm2FastMode and SET.FastSpeed or SET.FarmSpeed
+			if killActive then
+				if flingBAV then pcall(function() flingBAV:Destroy() end) flingBAV = nil end
+				for _, part in ipairs(charParts) do if part and part.Parent and part.CanCollide then part.CanCollide = false end end
+				local knifeTool = equipKnifeIfMurderer()
+				local victimPlr, victimHrp = findNextVictim(root.Position)
+				if victimHrp then
+					local diff = victimHrp.Position - root.Position
+					local u = diff.Magnitude > 0.1 and diff.Unit or Vector3.zero
+					setFarmBV(root, Vector3.new(u.X * spd, (victimHrp.Position.Y - root.Position.Y) * 6, u.Z * spd))
+					if diff.Magnitude < 8 and knifeTool then pcall(function() knifeTool:Activate() end) end
+					infoLbl.Text = "información:\nMatando: " .. (victimPlr and victimPlr.Name or "objetivo")
+				else clearFarmBV(char); infoLbl.Text = "información:\nSin víctimas restantes" end
+			else
+				local gunPart = (state.mm2GrabGun or comboActive) and findGunDropPart()
+				local _, sheriffHrp = flingActive and findRoleTarget("Gun")
+				if gunPart then
+					if flingBAV then pcall(function() flingBAV:Destroy() end) flingBAV = nil end
+					if state.mm2AntiFall then for _, part in ipairs(charParts) do if part and part.Parent and part.CanCollide then part.CanCollide = false end end end
+					local diff = gunPart.Position - root.Position
+					local u = diff.Magnitude > 0.1 and diff.Unit or Vector3.zero
+					setFarmBV(root, Vector3.new(u.X * spd, (gunPart.Position.Y - root.Position.Y) * 6, u.Z * spd))
+					infoLbl.Text = "información:\nagarra arma (" .. math.floor(diff.Magnitude) .. "m)"
+				elseif flingActive and sheriffHrp then
+					if farmBV then pcall(function() farmBV:Destroy() end) farmBV = nil end
+					tpAndActivateFling(root, sheriffHrp)
+					infoLbl.Text = "información:\nTP + Fling sheriff activo"
+				elseif state.mm2CoinFarm then
+					if flingBAV then pcall(function() flingBAV:Destroy() end) flingBAV = nil end
+					if state.mm2AntiFall then for _, part in ipairs(charParts) do if part and part.Parent and part.CanCollide then part.CanCollide = false end end end
+					local coinPart = findNearestCoin(root.Position)
+					if coinPart then
+						local diff = coinPart.Position - root.Position
+						local u = diff.Magnitude > 0.1 and diff.Unit or Vector3.zero
+						setFarmBV(root, Vector3.new(u.X * spd, (coinPart.Position.Y - root.Position.Y) * 6, u.Z * spd))
+						infoLbl.Text = "información:\nmoneda mm2 (" .. math.floor(diff.Magnitude) .. "m)"
+					else clearFarmBV(char); infoLbl.Text = "información:\nSin monedas cerca" end
+				else clearFarmBV(char); infoLbl.Text = "información:\nBuscando objetivo MM2..." end
+			end
+		else chestClaimTimer = 0; clearFarmBV(char) end
+		task.wait(0.04)
+	end
+end)
+
+RunService.Stepped:Connect(function()
+	if state.noclip and not state.mm2FlingSheriff and not (state.mm2InnocentCombo and isLocalInnocent()) and player.Character then
+		for _, part in ipairs(charParts) do if part and part.Parent and part.CanCollide then part.CanCollide = false end end
+	end
+end)
+
+local function makeLine() return mk("Frame", { BackgroundColor3 = R, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Visible = false, ZIndex = 2 }, espLayer) end
+local function drawLine(bar, a, b, thick)
+	local d = b - a
+	bar.Size, bar.Position, bar.Rotation, bar.Visible = UDim2.fromOffset(d.Magnitude, thick or 2), UDim2.fromOffset((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5), math.deg(math.atan2(d.Y, d.X)), true
+end
+
+local espPacks, espKeys, hasVisibleEsp = {}, { "line", "top", "bot", "left", "right", "sk1", "sk2", "sk3", "sk4", "tag" }, false
+local function getPack(plr)
+	if espPacks[plr] then return espPacks[plr] end
+	local function edge() return mk("Frame", { BackgroundColor3 = R, BorderSizePixel = 0, Visible = false, ZIndex = 3 }, espLayer) end
+	local p = { line = makeLine(), top = edge(), bot = edge(), left = edge(), right = edge(), sk1 = makeLine(), sk2 = makeLine(), sk3 = makeLine(), sk4 = makeLine(), tag = mk("TextLabel", { BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.2, Font = Enum.Font.GothamBold, TextSize = 11, Visible = false, ZIndex = 4 }, espLayer), hl = mk("Highlight", { FillColor = R, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.45, Enabled = false }, gui) }
+	for _, sk in ipairs({ p.sk1, p.sk2, p.sk3, p.sk4 }) do sk.BackgroundColor3 = H end
+	espPacks[plr] = p; return p
+end
+local function hidePack(p) for _, k in ipairs(espKeys) do p[k].Visible = false end; p.hl.Enabled = false end
+Players.PlayerRemoving:Connect(function(plr) local p = espPacks[plr]; if p then for _, v in pairs(p) do if typeof(v) == "Instance" then v:Destroy() end end; espPacks[plr] = nil end end)
+
+local charSpin, afkTimer, hitboxTick = 0, 0, 0
+RunService.RenderStepped:Connect(function(dt)
+	if state.panelOpen and clonedCharModel and clonedCharModel.PrimaryPart then charSpin += dt * 1.9; clonedCharModel:PivotTo(CFrame.Angles(0, charSpin, 0)) end
+	if state.antiAfk then afkTimer += dt; if afkTimer >= 45 then afkTimer = 0; pulseAfk() end end
+	if state.hitbox then
+		hitboxTick += dt
+		if hitboxTick >= 0.35 then
+			hitboxTick = 0
+			applyHitboxToPlayers(true)
+		end
+	end
+	camera = Workspace.CurrentCamera; if not camera then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hum or hum.Health <= 0 then return end
+	if state.speed and hum.WalkSpeed < SET.WalkSpeed then hum.WalkSpeed = SET.WalkSpeed end
+	if state.jump then hum.UseJumpPower = true; if hum.JumpPower < SET.JumpPower then hum.JumpPower = SET.JumpPower end end
+
+	local comboActive = state.mm2InnocentCombo and isLocalInnocent()
+	local activeTask = state.boatAutoFarm or (state.mm2KillAll and hasTool(player, "Knife")) or state.mm2FlingSheriff or comboActive or state.mm2GrabGun or state.mm2CoinFarm
+	if state.fly and flyBV and flyBG and not activeTask and root then
+		local move, look, right = hum.MoveDirection, camera.CFrame.LookVector, camera.CFrame.RightVector
+		local fL, fR = Vector3.new(look.X, 0, look.Z), Vector3.new(right.X, 0, right.Z)
+		if fL.Magnitude > 0.01 then fL = fL.Unit end; if fR.Magnitude > 0.01 then fR = fR.Unit end
+		if move.Magnitude > 0.05 then
+			local fA = move:Dot(fL)
+			local wish = fL * fA + fR * move:Dot(fR) + Vector3.new(0, look.Y * fA * 0.85, 0)
+			flyBV.Velocity = wish.Magnitude > 0.01 and wish.Unit * SET.FlySpeed or Vector3.zero
+		else flyBV.Velocity = Vector3.zero end
+		flyBG.CFrame = CFrame.lookAt(root.Position, root.Position + look)
+	end
+
+	if (state.aimbot or comboActive) and root then
+		local aimTarget = nil
+		if comboActive then
+			local _, _, mPart = findRoleTarget("Knife")
+			aimTarget = mPart
+		else
+			local center, bestD = Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5), SET.AimFov
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local h, tH = plr ~= player and plr.Character and plr.Character:FindFirstChild("Head"), plr ~= player and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+				if h and tH and tH.Health > 0 then
+					local sp, vis = camera:WorldToViewportPoint(h.Position)
+					if vis and sp.Z > 0 then local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude; if d < bestD then bestD, aimTarget = d, h end end
+				end
+			end
+		end
+		if aimTarget then camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(camera.CFrame.Position, aimTarget.Position), SET.AimSmooth) end
+	end
+
+	local hasEsp = state.espMaster or state.mm2RoleEsp or state.espBox or state.espLine or state.espSkeleton or state.espName or state.espHealth or state.espDist or state.espBody
+	if not hasEsp then if hasVisibleEsp then for _, p in pairs(espPacks) do hidePack(p) end; hasVisibleEsp = false end; return end
+	hasVisibleEsp = true
+
+	local origin = Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.88)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player then
+			local pack = getPack(plr)
+			local tChar = plr.Character
+			local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+			local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+			if not tChar or not hrp or not tHum or tHum.Health <= 0 then hidePack(pack)
+			else
+				local roleText, roleCol = getPlayerRole(plr)
+				local accent = (state.mm2RoleEsp and roleCol) or R
+				pack.hl.FillColor, pack.hl.Adornee, pack.hl.Enabled = accent, tChar, (state.espBody or state.mm2RoleEsp)
+				local sp, onScr = camera:WorldToViewportPoint(hrp.Position)
+				if not onScr or sp.Z <= 0 then for _, k in ipairs(espKeys) do pack[k].Visible = false end
+				else
+					local target = Vector2.new(sp.X, sp.Y)
+					if state.espLine then pack.line.BackgroundColor3 = accent; drawLine(pack.line, origin, target, 2) else pack.line.Visible = false end
+					local h = math.clamp(2200 / sp.Z, 22, 220); local w = h * 0.55
+					local x0, y0 = target.X - w * 0.5, target.Y - h * 0.5; local x1, y1 = x0 + w, y0 + h
+					if state.espBox then
+						for _, edge in ipairs({ pack.top, pack.bot, pack.left, pack.right }) do edge.BackgroundColor3 = accent end
+						pack.top.Size, pack.top.Position, pack.top.Visible = UDim2.fromOffset(w, 2), UDim2.fromOffset(x0, y0), true
+						pack.bot.Size, pack.bot.Position, pack.bot.Visible = UDim2.fromOffset(w, 2), UDim2.fromOffset(x0, y1), true
+						pack.left.Size, pack.left.Position, pack.left.Visible = UDim2.fromOffset(2, h), UDim2.fromOffset(x0, y0), true
+						pack.right.Size, pack.right.Position, pack.right.Visible = UDim2.fromOffset(2, h), UDim2.fromOffset(x1, y0), true
+					else pack.top.Visible, pack.bot.Visible, pack.left.Visible, pack.right.Visible = false, false, false, false end
+					if state.espSkeleton then
+						for _, sk in ipairs({ pack.sk1, pack.sk2, pack.sk3, pack.sk4 }) do sk.BackgroundColor3 = accent end
+						drawLine(pack.sk1, Vector2.new(target.X, y0 + h * 0.12), Vector2.new(target.X, target.Y + h * 0.14), 1.5)
+						drawLine(pack.sk2, Vector2.new(target.X - w * 0.42, target.Y - h * 0.14), Vector2.new(target.X + w * 0.42, target.Y - h * 0.14), 1.5)
+						drawLine(pack.sk3, Vector2.new(target.X, target.Y + h * 0.14), Vector2.new(target.X - w * 0.28, y1), 1.5)
+						drawLine(pack.sk4, Vector2.new(target.X, target.Y + h * 0.14), Vector2.new(target.X + w * 0.28, y1), 1.5)
+					else pack.sk1.Visible, pack.sk2.Visible, pack.sk3.Visible, pack.sk4.Visible = false, false, false, false end
+					local info = {}
+					if state.mm2RoleEsp then table.insert(info, roleText) end
+					if state.espName then table.insert(info, plr.Name) end
+					if state.espHealth then table.insert(info, math.floor(tHum.Health) .. "HP") end
+					if state.espDist and root then table.insert(info, math.floor((hrp.Position - root.Position).Magnitude) .. "m") end
+					if #info > 0 then
+						pack.tag.TextColor3 = accent
+						pack.tag.Text, pack.tag.Size, pack.tag.Position, pack.tag.Visible = table.concat(info, " | "), UDim2.fromOffset(185, 18), UDim2.fromOffset(target.X - 92, y0 - 20), true
+					else pack.tag.Visible = false end
+				end
+			end
+		end
+	end
+end)
+
+setSection("juegos")
